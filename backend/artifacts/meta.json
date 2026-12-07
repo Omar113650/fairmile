@@ -1,0 +1,226 @@
+{
+  "trained_at": "2026-12-07 08:30",
+  "winner": "XGBoost (tuned)",
+  "results": [
+    {
+      "model": "Linear Regression",
+      "mae": 8125.227202556085,
+      "rmse": 13584.468025209779,
+      "r2": 0.3542814809299619,
+      "r2_log": 0.3797622724040757,
+      "median_pct_error": 33.6914125363861
+    },
+    {
+      "model": "Random Forest",
+      "mae": 4929.914628180586,
+      "rmse": 9830.615396189953,
+      "r2": 0.6618422218777971,
+      "r2_log": 0.6357493653754938,
+      "median_pct_error": 17.742750030412882
+    },
+    {
+      "model": "XGBoost",
+      "mae": 5112.179879629317,
+      "rmse": 9688.68172412348,
+      "r2": 0.6715363238561047,
+      "r2_log": 0.6307128735855481,
+      "median_pct_error": 19.419097295284942
+    },
+    {
+      "model": "XGBoost (tuned)",
+      "mae": 4951.856729273959,
+      "rmse": 9443.961574448804,
+      "r2": 0.6879196725504414,
+      "r2_log": 0.6456199915627722,
+      "median_pct_error": 18.368899937164656
+    }
+  ],
+  "best_params": {
+    "subsample": 0.7,
+    "reg_lambda": 3,
+    "n_estimators": 400,
+    "min_child_weight": 1,
+    "max_depth": 8,
+    "learning_rate": 0.03,
+    "colsample_bytree": 0.7
+  },
+  "range_log_quantiles": [
+    -0.21542770360408453,
+    0.2790282054805421
+  ],
+  "importance": [
+    {
+      "feature": "Airbags",
+      "importance": 0.4778828329717163
+    },
+    {
+      "feature": "Production year",
+      "importance": 0.36145174196562985
+    },
+    {
+      "feature": "Gear box",
+      "importance": 0.21738848721571413
+    },
+    {
+      "feature": "Leather interior",
+      "importance": 0.09671613071220837
+    },
+    {
+      "feature": "Turbo",
+      "importance": 0.07953568097124161
+    },
+    {
+      "feature": "Mileage",
+      "importance": 0.06660905433968996
+    },
+    {
+      "feature": "Engine volume",
+      "importance": 0.047912938115691195
+    },
+    {
+      "feature": "Model",
+      "importance": 0.041142543111407484
+    },
+    {
+      "feature": "Manufacturer",
+      "importance": 0.03692099506710948
+    },
+    {
+      "feature": "Fuel type",
+      "importance": 0.0317900498628201
+    },
+    {
+      "feature": "Drive wheels",
+      "importance": 0.015551533437432697
+    },
+    {
+      "feature": "Body style",
+      "importance": 0.012612094798196694
+    },
+    {
+      "feature": "Cylinders",
+      "importance": 0.00790870815054252
+    },
+    {
+      "feature": "Steering wheel",
+      "importance": 0.00326607512284125
+    },
+    {
+      "feature": "Color",
+      "importance": 0.002317933091761204
+    },
+    {
+      "feature": "Doors",
+      "importance": 0.0003037335240701156
+    }
+  ],
+  "clean_log": {
+    "raw_rows": 19237,
+    "after_duplicates": 15725,
+    "price_below_min": 924,
+    "price_above_max": 27,
+    "year_below_min": 34,
+    "clean_rows": 14745,
+    "mileage_missing": 519,
+    "levy_missing": 5295
+  },
+  "train_rows": 11796,
+  "test_rows": 2949,
+  "biggest_errors": [
+    {
+      "make": "Mercedes-Benz",
+      "model": "CLS 55 AMG",
+      "year": 2019,
+      "mileage": NaN,
+      "price": 121524.0,
+      "predicted": 7595.0,
+      "abs_error": 113929.0
+    },
+    {
+      "make": "Porsche",
+      "model": "911",
+      "year": 2008,
+      "mileage": 126000.0,
+      "price": 117604.0,
+      "predicted": 25656.0,
+      "abs_error": 91948.0
+    },
+    {
+      "make": "Mercedes-Benz",
+      "model": "X 250",
+      "year": 2019,
+      "mileage": 102.0,
+      "price": 116036.0,
+      "predicted": 26591.0,
+      "abs_error": 89445.0
+    },
+    {
+      "make": "Lexus",
+      "model": "GS 350",
+      "year": 2017,
+      "mileage": 25000.0,
+      "price": 100355.0,
+      "predicted": 11633.0,
+      "abs_error": 88722.0
+    },
+    {
+      "make": "Lexus",
+      "model": "GX 460",
+      "year": 2015,
+      "mileage": 57000.0,
+      "price": 97219.0,
+      "predicted": 10794.0,
+      "abs_error": 86425.0
+    },
+    {
+      "make": "Mercedes-Benz",
+      "model": "CLS 55 AMG",
+      "year": 2019,
+      "mileage": NaN,
+      "price": 87027.0,
+      "predicted": 5300.0,
+      "abs_error": 81727.0
+    },
+    {
+      "make": "Ford",
+      "model": "F150",
+      "year": 2012,
+      "mileage": 42187.0,
+      "price": 104216.0,
+      "predicted": 32607.0,
+      "abs_error": 71609.0
+    },
+    {
+      "make": "Audi",
+      "model": "A7 Prestige",
+      "year": 2016,
+      "mileage": 35000.0,
+      "price": 100355.0,
+      "predicted": 30621.0,
+      "abs_error": 69734.0
+    },
+    {
+      "make": "Audi",
+      "model": "A8",
+      "year": 2016,
+      "mileage": 33000.0,
+      "price": 111332.0,
+      "predicted": 52242.0,
+      "abs_error": 59090.0
+    },
+    {
+      "make": "Land Rover",
+      "model": "Land Rover Sport",
+      "year": 2016,
+      "mileage": 51000.0,
+      "price": 114468.0,
+      "predicted": 55644.0,
+      "abs_error": 58824.0
+    }
+  ],
+  "deal_counts": {
+    "fair": 8922,
+    "great": 3074,
+    "high": 2749
+  }
+}
