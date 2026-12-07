@@ -24,6 +24,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -32,12 +33,15 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
-DATA = Path(os.environ.get("FAIRMILE_DATA", Path(__file__).resolve().parents[1] / "data"))
+_DEFAULT_DATA = Path("/tmp/fairmile") if os.environ.get("VERCEL") else Path(__file__).resolve().parents[1] / "data"
+DATA = Path(os.environ.get("FAIRMILE_DATA", _DEFAULT_DATA))
 DB_PATH = Path(os.environ.get("FAIRMILE_DB", DATA / "fairmile.db"))
 TOKEN_DAYS = 7
 PBKDF2_ROUNDS = 240_000
 MAX_FAILS, FAIL_WINDOW = 5, 600
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_init_lock = threading.Lock()
+_initialized_key = None
 
 
 # ---------- storage ----------
@@ -71,24 +75,122 @@ CREATE TABLE IF NOT EXISTS valuations (
 CREATE INDEX IF NOT EXISTS valuations_user ON valuations(user_id, created_at);
 """
 
+PG_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+    active INTEGER NOT NULL DEFAULT 1,
+    token_version INTEGER NOT NULL DEFAULT 0,
+    created_at DOUBLE PRECISION NOT NULL,
+    last_login DOUBLE PRECISION
+);
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower ON users (LOWER(email));
+CREATE TABLE IF NOT EXISTS saved_cars (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    car_id BIGINT NOT NULL,
+    created_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (user_id, car_id)
+);
+CREATE TABLE IF NOT EXISTS valuations (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    car TEXT NOT NULL,
+    price DOUBLE PRECISION NOT NULL,
+    low DOUBLE PRECISION NOT NULL,
+    high DOUBLE PRECISION NOT NULL,
+    created_at DOUBLE PRECISION NOT NULL
+);
+CREATE INDEX IF NOT EXISTS valuations_user ON valuations(user_id, created_at);
+"""
+
+
+def _pg_url() -> str:
+    return os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or ""
+
+
+def _db_key() -> tuple[str, str]:
+    return (_pg_url(), str(DB_PATH))
+
+
+class _PgConn:
+    """Thin adapter so queries written with sqlite `?` placeholders also run on PostgreSQL."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def execute(self, sql: str, params=()):
+        return self.raw.execute(sql.replace("?", "%s"), params)
+
+    def executescript(self, sql: str):
+        for stmt in sql.split(";"):
+            s = stmt.strip()
+            if s:
+                self.raw.execute(s)
+
+
+@contextmanager
+def _open_raw():
+    url = _pg_url()
+    if url:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        con = psycopg.connect(url, row_factory=dict_row, prepare_threshold=None)
+        try:
+            yield _PgConn(con)
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+    else:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(DB_PATH)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+
+def _ensure_db():
+    global _initialized_key
+    key = _db_key()
+    if _initialized_key == key:
+        return
+    with _init_lock:
+        if _initialized_key != key:
+            init_db()
+
 
 @contextmanager
 def db():
-    con = sqlite3.connect(DB_PATH)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA foreign_keys = ON")
-    try:
+    _ensure_db()
+    with _open_raw() as con:
         yield con
-        con.commit()
-    finally:
-        con.close()
+
+
+def insert_id(con, sql: str, params=()) -> int:
+    if isinstance(con, _PgConn):
+        return con.execute(f"{sql} RETURNING id", params).fetchone()["id"]
+    return con.execute(sql, params).lastrowid
 
 
 def init_db():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with db() as con:
-        con.executescript(SCHEMA)
+    global _initialized_key
+    with _open_raw() as con:
+        con.executescript(PG_SCHEMA if isinstance(con, _PgConn) else SCHEMA)
     seed_accounts()
+    _initialized_key = _db_key()
 
 
 def seed_accounts():
@@ -100,12 +202,12 @@ def seed_accounts():
     if not path.exists():
         return
     for acc in json.loads(path.read_text(encoding="utf8")):
-        with db() as con:
-            if con.execute("SELECT 1 FROM users WHERE email = ?", (acc["email"],)).fetchone():
+        with _open_raw() as con:
+            if con.execute("SELECT 1 FROM users WHERE LOWER(email) = LOWER(?)", (acc["email"],)).fetchone():
                 continue
             con.execute(
                 "INSERT INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
-                (acc["email"], acc.get("name", acc["email"].split("@")[0]), hash_password(acc["password"]),
+                (acc["email"].strip().lower(), acc.get("name", acc["email"].split("@")[0]), hash_password(acc["password"]),
                  acc.get("role", "user"), time.time()),
             )
 
@@ -274,16 +376,17 @@ router = APIRouter(prefix="/api")
 @router.post("/auth/register", status_code=201)
 def register(body: Register):
     with db() as con:
-        if con.execute("SELECT 1 FROM users WHERE email = ?", (body.email,)).fetchone():
+        if con.execute("SELECT 1 FROM users WHERE LOWER(email) = LOWER(?)", (body.email,)).fetchone():
             raise HTTPException(409, "An account with this email already exists.")
         # The very first account on a fresh install becomes the admin, so someone can manage the site.
-        first = con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
+        first = con.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"] == 0
         now = time.time()
-        cur = con.execute(
+        uid = insert_id(
+            con,
             "INSERT INTO users (email, name, password_hash, role, created_at, last_login) VALUES (?, ?, ?, ?, ?, ?)",
             (body.email, body.name, hash_password(body.password), "admin" if first else "user", now, now),
         )
-        user = con.execute("SELECT * FROM users WHERE id = ?", (cur.lastrowid,)).fetchone()
+        user = con.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
     return {"token": make_token(user), "user": public_user(user)}
 
 
@@ -293,7 +396,7 @@ def login(body: Credentials, request: Request):
     if _throttled(key):
         raise HTTPException(429, "Too many wrong passwords. Wait 10 minutes and try again.")
     with db() as con:
-        user = con.execute("SELECT * FROM users WHERE email = ?", (body.email,)).fetchone()
+        user = con.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (body.email,)).fetchone()
         if not user or not check_password(body.password, user["password_hash"]):
             _fails.setdefault(key, []).append(time.time())
             raise HTTPException(401, "Email or password is wrong.")
@@ -339,7 +442,7 @@ def logout_all(user=Depends(current_user)):
 
 # ---------- admin ----------
 def _active_admins(con) -> int:
-    return con.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1").fetchone()[0]
+    return con.execute("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND active = 1").fetchone()["cnt"]
 
 
 @router.get("/admin/users")
@@ -387,17 +490,17 @@ def admin_delete_user(user_id: int, admin=Depends(admin_user)):
 def admin_overview(_=Depends(admin_user)):
     week = time.time() - 7 * 86400
     with db() as con:
-        one = lambda sql, *a: con.execute(sql, a).fetchone()[0]
+        one = lambda sql, *a: con.execute(sql, a).fetchone()["cnt"]
         recent = con.execute("""
             SELECT v.id, v.car, v.price, v.created_at, u.name, u.email FROM valuations v
             JOIN users u ON u.id = v.user_id ORDER BY v.created_at DESC LIMIT 8""").fetchall()
         return {
-            "users": one("SELECT COUNT(*) FROM users"),
-            "admins": one("SELECT COUNT(*) FROM users WHERE role = 'admin'"),
-            "new_this_week": one("SELECT COUNT(*) FROM users WHERE created_at > ?", week),
-            "valuations": one("SELECT COUNT(*) FROM valuations"),
-            "valuations_this_week": one("SELECT COUNT(*) FROM valuations WHERE created_at > ?", week),
-            "saved": one("SELECT COUNT(*) FROM saved_cars"),
+            "users": one("SELECT COUNT(*) AS cnt FROM users"),
+            "admins": one("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'"),
+            "new_this_week": one("SELECT COUNT(*) AS cnt FROM users WHERE created_at > ?", week),
+            "valuations": one("SELECT COUNT(*) AS cnt FROM valuations"),
+            "valuations_this_week": one("SELECT COUNT(*) AS cnt FROM valuations WHERE created_at > ?", week),
+            "saved": one("SELECT COUNT(*) AS cnt FROM saved_cars"),
             "recent": [{"id": r["id"], "car": json.loads(r["car"]), "price": r["price"], "created_at": r["created_at"],
                         "user": r["name"], "email": r["email"]} for r in recent],
         }

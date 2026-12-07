@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 from . import auth
-from .auth import current_user, db, optional_user
+from .auth import current_user, db, insert_id, optional_user
 from .data import Store
 from .features import MIN_YEAR, REFERENCE_YEAR
 
@@ -22,7 +22,6 @@ store = Store()
 STATIC = Path(__file__).resolve().parents[1] / "static"
 STATIC.mkdir(exist_ok=True)
 app.mount("/api/static", StaticFiles(directory=STATIC), name="static")
-auth.init_db()
 app.include_router(auth.router)
 
 
@@ -82,9 +81,11 @@ def predict(car: CarIn, user=Depends(optional_user)):
     if user:  # signed-in users get a history of their valuations
         saved = car.model_dump(exclude={"asking_price"})
         with db() as con:
-            cur = con.execute("INSERT INTO valuations (user_id, car, price, low, high, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                              (user["id"], json.dumps(saved), result["price"], result["low"], result["high"], time.time()))
-        result["valuation_id"] = cur.lastrowid
+            result["valuation_id"] = insert_id(
+                con,
+                "INSERT INTO valuations (user_id, car, price, low, high, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (user["id"], json.dumps(saved), result["price"], result["low"], result["high"], time.time()),
+            )
     return result
 
 
@@ -136,7 +137,7 @@ def saved_cars(user=Depends(current_user)):
 @app.get("/api/me/saved/ids")
 def saved_ids(user=Depends(current_user)):
     with db() as con:
-        return [r[0] for r in con.execute("SELECT car_id FROM saved_cars WHERE user_id = ?", (user["id"],))]
+        return [r["car_id"] for r in con.execute("SELECT car_id FROM saved_cars WHERE user_id = ?", (user["id"],))]
 
 
 @app.put("/api/me/saved/{car_id}", status_code=204)
@@ -144,7 +145,7 @@ def save_car(car_id: int, user=Depends(current_user)):
     if car_id not in store.cars.index:
         raise HTTPException(404, "No car with that id")
     with db() as con:
-        con.execute("INSERT OR IGNORE INTO saved_cars (user_id, car_id, created_at) VALUES (?, ?, ?)",
+        con.execute("INSERT INTO saved_cars (user_id, car_id, created_at) VALUES (?, ?, ?) ON CONFLICT (user_id, car_id) DO NOTHING",
                     (user["id"], car_id, time.time()))
 
 
